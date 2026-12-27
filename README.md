@@ -2,7 +2,7 @@
 
 [![CI](https://github.com/savyabrahmbhatt/ai-sre-agent/actions/workflows/ci.yml/badge.svg)](https://github.com/savyabrahmbhatt/ai-sre-agent/actions/workflows/ci.yml)
 ![LangGraph 1.x](https://img.shields.io/badge/LangGraph-1.x-1c3c3c?logo=langgraph&logoColor=white)
-![Claude](https://img.shields.io/badge/Claude-structured%20outputs-d97757?logo=anthropic&logoColor=white)
+![Claude structured outputs](https://img.shields.io/badge/Claude-structured_outputs-d97757?logo=claude&logoColor=white)
 ![FastAPI](https://img.shields.io/badge/FastAPI-009688?logo=fastapi&logoColor=white)
 ![Python 3.11+](https://img.shields.io/badge/Python-3.11+-3776ab?logo=python&logoColor=white)
 [![MIT licence](https://img.shields.io/badge/licence-MIT-555)](LICENSE)
