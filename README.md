@@ -2,7 +2,7 @@
 
 [![CI](https://github.com/savyabrahmbhatt/ai-sre-agent/actions/workflows/ci.yml/badge.svg)](https://github.com/savyabrahmbhatt/ai-sre-agent/actions/workflows/ci.yml)
 ![LangGraph 1.x](https://img.shields.io/badge/LangGraph-1.x-1c3c3c?logo=langgraph&logoColor=white)
-![Claude structured outputs](https://img.shields.io/badge/Claude-structured_outputs-d97757?logo=claude&logoColor=white)
+![Claude API](https://img.shields.io/badge/Claude-API-b4532a?logo=claude&logoColor=white)
 ![FastAPI](https://img.shields.io/badge/FastAPI-009688?logo=fastapi&logoColor=white)
 ![Python 3.11+](https://img.shields.io/badge/Python-3.11+-3776ab?logo=python&logoColor=white)
 [![MIT licence](https://img.shields.io/badge/licence-MIT-555)](LICENSE)
@@ -34,13 +34,13 @@ The evaluation runs 13 fault scenarios against a simulated five-service system: 
 
 **The approval gate is only as good as the approver.** I replaced the planner with random actions to stress the policy. Every harmful action was routed to an engineer, and none ran automatically. With an approver who accepts everything, the harm rate was the same as with no guardrails at all, so approval fatigue is a real failure mode of this design.
 
-**Verification beats a better first guess.** Limited to one attempt, the runbook restored 78% of fixable incidents. It blamed an unrelated recent deploy in the other two. Checking the result and planning again restored all of them.
+**Verification recovers from a wrong first guess.** Limited to one attempt, the runbook restored 78% of fixable incidents. It blamed an unrelated recent deploy in the other two. Checking the result and planning again restored all of them.
 
 The runbook and the scenarios were written together, so its 100% shows the loop works, not how it would do on unseen incidents. Claude has not been scored yet. All numbers are in [RESULTS.md](RESULTS.md), and CI reproduces them on every push.
 
 ## Design decisions
 
-- **Mitigate, then diagnose.** The agent stops user impact with a reversible action. The root cause becomes a ticket with the full timeline.
+- **Mitigate, then diagnose.** The agent stops user impact first. The root cause becomes a ticket with the full timeline.
 - **Risk policy as code.** Undoing a recent deploy or flag, restarting a stateless service and scaling up to double are automatic. Database changes, old deploys and scaling down need approval. Unknown targets, repeats and a fourth attempt are refused. See [`policy.py`](sre_agent/policy.py).
 - **Durable approvals.** LangGraph's `interrupt()` checkpoints the run while it waits, so no process blocks on a person.
 - **Idempotent actions.** Each attempt has a stable key, so replaying it after a crash changes nothing.
