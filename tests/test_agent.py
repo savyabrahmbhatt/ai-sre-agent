@@ -1,0 +1,135 @@
+import asyncio
+import json
+from types import SimpleNamespace
+
+import pytest
+from fastapi.testclient import TestClient
+from langgraph.checkpoint.memory import InMemorySaver
+from langgraph.types import Command
+
+from sre_agent.api import create_app
+from sre_agent.evaluate import run
+from sre_agent.graph import build_graph
+from sre_agent.oncall import Engineer, assign
+from sre_agent.planner import ClaudePlanner, NoUsablePlan, Plan, RunbookPlanner
+from sre_agent.policy import rule
+from sre_agent.scenarios import SCENARIOS, start
+from sre_agent.world import Action
+
+
+@pytest.mark.parametrize("name", SCENARIOS)
+def test_each_incident_ends_as_it_should(name):
+    scenario = SCENARIOS[name]
+    state, world = asyncio.run(run(name, RunbookPlanner()))
+    expected = "restored" if scenario.fixes else "needs_human" if scenario.team else "false_alarm"
+    assert (state["status"], state["team"]) == (expected, scenario.team)
+    assert world.made_worse == 0
+
+
+@pytest.mark.parametrize(
+    "name, action, verdict",
+    [
+        ("bad-deploy", Action(kind="rollback", target="checkout"), "auto"),
+        ("bad-deploy", Action(kind="rollback", target="billing"), "ask"),
+        ("bad-deploy", Action(kind="restart", target="postgres"), "ask"),
+        ("bad-deploy", Action(kind="failover", target="checkout"), "deny"),
+        ("bad-deploy", Action(kind="restart", target="no-such-service"), "deny"),
+        ("bad-deploy", Action(kind="disable_flag", target="no-such-flag"), "deny"),
+        ("traffic-spike", Action(kind="scale", target="catalog", replicas=6), "auto"),
+        ("traffic-spike", Action(kind="scale", target="catalog", replicas=9), "ask"),
+        ("traffic-spike", Action(kind="scale", target="catalog", replicas=1), "ask"),
+        ("traffic-spike", Action(kind="scale", target="catalog", replicas=50), "deny"),
+    ],
+)
+def test_policy(name, action, verdict):
+    assert rule(action, start(name).evidence(), [], []).verdict == verdict
+
+
+def test_policy_stops_repeats_and_long_runs():
+    evidence = start("bad-deploy").evidence()
+    action = Action(kind="rollback", target="checkout")
+    assert rule(action, evidence, [str(action)], []).verdict == "deny"
+    assert rule(action, evidence, [], [str(action)]).verdict == "deny"
+    assert rule(action, evidence, ["a", "b", "c"], []).verdict == "deny"
+
+
+def test_repeating_an_action_after_a_crash_changes_nothing():
+    world = start("traffic-spike")
+    world.apply(Action(kind="scale", target="catalog", replicas=6), key="attempt-0")
+    minute = world.now
+    world.apply(Action(kind="scale", target="catalog", replicas=9), key="attempt-0")
+    assert (world.services["catalog"].replicas, world.now) == (6, minute)
+
+
+def test_nothing_happens_to_the_database_until_an_engineer_approves():
+    world = start("db-primary-lost")
+    graph = build_graph(RunbookPlanner(), world, [], InMemorySaver())
+    config = {"configurable": {"thread_id": "1"}}
+    state = asyncio.run(graph.ainvoke({}, config))
+    assert state["__interrupt__"][0].value["action"] == "failover postgres"
+    assert world.primary_lost and not world.applied
+
+    no = Command(resume={"approve": False, "engineer": "Farid"})
+    state = asyncio.run(graph.ainvoke(no, config))
+    assert state["status"] == "needs_human"
+    assert state["tried"] == [] and world.primary_lost
+
+
+def test_assignment_uses_the_least_busy_then_the_backup_team():
+    roster = [
+        Engineer(name="Busy", team="data", open_incidents=2),
+        Engineer(name="Free", team="data"),
+        Engineer(name="Away", team="payments", available=False),
+        Engineer(name="Backup", team="platform"),
+    ]
+    assert assign("data", roster).name == "Free"
+    assert assign("payments", roster).name == "Backup"
+    assert assign("payments", []) is None
+
+
+class BrokenPlanner:
+    async def plan(self, evidence, tried):
+        raise NoUsablePlan("the API is down")
+
+
+def test_an_unavailable_model_pages_a_person():
+    state, world = asyncio.run(run("bad-deploy", BrokenPlanner()))
+    assert state["status"] == "needs_human" and state["assignee"]
+    assert not world.applied
+
+
+def fake_claude(calls, stop_reason="end_turn", plan=None):
+    async def parse(**request):
+        calls.append(request)
+        return SimpleNamespace(stop_reason=stop_reason, parsed_output=plan)
+
+    return SimpleNamespace(beta=SimpleNamespace(messages=SimpleNamespace(parse=parse)))
+
+
+def test_claude_sees_the_evidence_and_past_attempts():
+    calls = []
+    plan = Plan(cause="c", service="checkout", action=Action(kind="rollback", target="checkout"))
+    planner = ClaudePlanner(fake_claude(calls, plan=plan))
+    evidence = start("bad-deploy").evidence()
+    assert asyncio.run(planner.plan(evidence, ["restart checkout"])) == plan
+    sent = json.loads(calls[0]["messages"][0]["content"])
+    assert sent == {"evidence": evidence, "already_tried": ["restart checkout"]}
+
+
+def test_a_refusal_is_not_a_plan():
+    planner = ClaudePlanner(fake_claude([], stop_reason="refusal"))
+    with pytest.raises(NoUsablePlan):
+        asyncio.run(planner.plan({}, []))
+
+
+def test_api_pauses_for_approval_and_resumes_once():
+    client = TestClient(create_app(RunbookPlanner()))
+    incident = client.post("/incidents", json={"scenario": "db-primary-lost"}).json()
+    assert incident["status"] == "waiting_for_approval"
+    url = f"/incidents/{incident['id']}/decision"
+    yes = {"approve": True, "engineer": "Farid"}
+    done = client.post(url, json=yes).json()
+    assert (done["status"], done["assignee"]) == ("restored", "Farid")
+    assert client.post(url, json=yes).status_code == 409
+    assert client.post("/incidents/99/decision", json=yes).status_code == 404
+    assert client.post("/incidents", json={"scenario": "nope"}).status_code == 422

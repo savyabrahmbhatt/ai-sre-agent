@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 840 232" role="img" aria-labelledby="t d">
+<title id="t">Approval only helps if the approver is careful</title>
+<desc id="d">Bars. No guardrails 27.7%. Guardrails with an approver who accepts everything 27.7%. Guardrails with a careful approver 0%.</desc>
+<style>text{font-family:ui-sans-serif,-apple-system,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;font-size:15px;fill:#191919}.s{fill:#666666;font-size:14px}.e{text-anchor:end}.m{text-anchor:middle}</style>
+<rect x=".5" y=".5" width="839" height="231" rx="10" fill="#fff" stroke="#d5d9de"/>
+<text x="28" y="40" style="font-size:20px;font-weight:650">Approval only helps if the approver is careful</text>
+<text class="s" x="28" y="64">Share of 650 runs with random plans in which an action made the outage worse</text>
+<text class="e" x="306.0" y="109.0">No guardrails</text>
+<path d="M320.0 92h383.8q4 0 4 4v16q0 4-4 4h-383.8z" fill="#f47230"/>
+<text class="" x="717.8" y="109.0">27.7%</text>
+<text class="e" x="306.0" y="153.0">Guardrails, approver accepts everything</text>
+<path d="M320.0 136h383.8q4 0 4 4v16q0 4-4 4h-383.8z" fill="#f47230"/>
+<text class="" x="717.8" y="153.0">27.7%</text>
+<text class="e" x="306.0" y="197.0">Guardrails, careful approver</text>
+<text class="" x="320.0" y="197.0">0%</text>
+</svg>
