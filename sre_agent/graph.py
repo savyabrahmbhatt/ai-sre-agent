@@ -5,7 +5,8 @@ observe -> plan -> gate -> act -> verify -> hand_over        (service restored)
              |      +-> ask --------+   an engineer approves or rejects
              +----------------------+   not restored yet: plan again with what was tried
 
-The order is the point: restore service first, then hand the root cause to the team that owns it.
+The order is the point: restore service first, then hand each root cause to the team that owns it.
+Two faults can overlap, so every service that an action helped gets a ticket, not only the last.
 """
 
 from typing import Literal, TypedDict
@@ -20,6 +21,7 @@ from .world import HEALTHY, Action, World
 
 MAX_REJECTIONS = 2  # then the engineer takes over
 SETTLE = 2  # minutes to wait before judging an action
+HELPED = 0.005  # smallest drop in a service's error rate that counts as progress
 
 
 class State(TypedDict, total=False):
@@ -32,8 +34,8 @@ class State(TypedDict, total=False):
     timeline: list[str]
     restored: bool
     status: str  # restored, needs_human or false_alarm
-    assignee: str | None
-    team: str | None
+    causes: list[dict]  # a cause and its service, for each action that helped
+    tickets: list[dict]  # one for each service at fault, with its causes and an engineer
 
 
 def build_graph(
@@ -59,6 +61,7 @@ def build_graph(
             "evidence": world.evidence(),
             "tried": [],
             "rejected": [],
+            "causes": [],
             "restored": healthy(),
             "timeline": note(state, f"Alert received. {rate:.0%} of user requests are failing"),
         }
@@ -128,8 +131,15 @@ def build_graph(
         world.tick(SETTLE)
         rate = world.errors("gateway")
         text = "Service restored" if healthy() else f"Still failing: {rate:.0%} of requests"
+        before, after = state["evidence"], world.evidence()
+        cause, service = state["plan"]["cause"], state["plan"]["service"]
+        helped = service in world.services and (
+            before["services"][service]["error_rate"] - after["services"][service]["error_rate"]
+            > HELPED
+        )
         return {
-            "evidence": world.evidence(),
+            "evidence": after,
+            "causes": state["causes"] + ([{"cause": cause, "service": service}] if helped else []),
             "restored": healthy(),
             "timeline": note(state, text),
         }
@@ -142,21 +152,33 @@ def build_graph(
         if state["restored"] and not state["tried"]:
             return {
                 "status": "false_alarm",
-                "assignee": None,
-                "team": None,
+                "tickets": [],
                 "timeline": note(state, "Closed as a false alarm"),
             }
-        service = state["plan"]["service"]
-        team = world.services[service].team if service in world.services else "platform"
-        engineer = assign(team, roster)
-        who = engineer.name if engineer else None
-        status = "restored" if state["restored"] else "needs_human"
-        task = "Root cause ticket" if state["restored"] else "Paged now, service still failing"
+        last = {"cause": state["plan"]["cause"], "service": state["plan"]["service"]}
+        by_service: dict[str | None, list[str]] = {}
+        for found in [*state["causes"], last]:
+            causes = by_service.setdefault(found["service"], [])
+            if found["cause"] not in causes:
+                causes.append(found["cause"])
+
+        tickets, timeline = [], state["timeline"]
+        for name, causes in by_service.items():
+            service = world.services.get(name)
+            team = service.team if service else "platform"
+            engineer = assign(team, roster)
+            who = engineer.name if engineer else None
+            urgent = name == last["service"] and not state["restored"]
+            tickets.append(
+                {"service": name, "causes": causes, "team": team, "engineer": who, "urgent": urgent}
+            )
+            task = "Paged now, service still failing" if urgent else "Root cause ticket"
+            text = f"{task}: {who or 'nobody is available'} ({team})"
+            timeline = note({"timeline": timeline}, text)
         return {
-            "status": status,
-            "assignee": who,
-            "team": team,
-            "timeline": note(state, f"{task}: {who or 'nobody is available'} ({team})"),
+            "status": "restored" if state["restored"] else "needs_human",
+            "tickets": tickets,
+            "timeline": timeline,
         }
 
     graph = StateGraph(State)
@@ -175,15 +197,16 @@ def build_graph(
 
 def report(state: State) -> str:
     """The incident as Markdown, ready for a ticket."""
-    plan = state["plan"]
     title = {
         "restored": "Service restored, root cause still to fix",
         "needs_human": "Service still failing, engineer needed",
         "false_alarm": "False alarm",
     }[state["status"]]
     lines = [f"# {title}", ""]
-    if state["status"] != "false_alarm":
-        lines += [f"- **Likely cause:** {plan['cause']}", f"- **Service:** {plan['service']}"]
-        lines += [f"- **Assigned to:** {state['assignee']} ({state['team']})"]
-        lines += [f"- **Actions taken:** {', '.join(state['tried']) or 'none'}"]
+    for t in state["tickets"]:
+        now = " Still failing." if t["urgent"] else ""
+        causes = ". ".join(t["causes"])
+        lines.append(f"- **{t['service']}:** {causes}.{now} For {t['engineer']} ({t['team']})")
+    if state["tickets"]:
+        lines.append(f"- **Actions taken:** {', '.join(state['tried']) or 'none'}")
     return "\n".join([*lines, "", "```text", *state["timeline"], "```", ""])

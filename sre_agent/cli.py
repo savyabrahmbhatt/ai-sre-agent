@@ -7,7 +7,7 @@ from pathlib import Path
 from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.types import Command
 
-from .evaluate import compare, table
+from .evaluate import compare, overlap_table, overlaps, table
 from .graph import build_graph, report
 from .oncall import ROSTER
 from .planner import ClaudePlanner, RunbookPlanner
@@ -48,5 +48,6 @@ def main() -> None:
         print(asyncio.run(handle(args.scenario, planner)))
     else:
         text = table(asyncio.run(compare(args.seeds)))
+        text += "\n" + overlap_table(asyncio.run(overlaps()))
         Path("RESULTS.md").write_text(f"# Results\n\nWritten by `sre-agent evaluate`.\n\n{text}")
         print(text)

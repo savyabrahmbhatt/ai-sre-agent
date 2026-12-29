@@ -130,6 +130,14 @@ class World:
         self.made_worse += self.errors("gateway") > before + 0.05
         self.tick(MINUTES[action.kind])
 
+    def last_log(self, s: Service) -> str:
+        """Only the latest line is visible, so one database fault can hide another."""
+        if s.name == "postgres" and self.primary_lost:
+            return "primary unreachable; replica is up to date"
+        if s.name == "postgres" and self.leaking_client:
+            return f"too many connections: 480 of 500 held by {self.leaking_client}"
+        return s.log
+
     def evidence(self) -> dict:
         """What monitoring shows. It never says what the fault is."""
         return {
@@ -144,7 +152,7 @@ class World:
                     "depends_on": list(s.depends_on),
                     "stateful": s.stateful,
                     "minutes_since_deploy": None if s.deployed is None else self.now - s.deployed,
-                    "last_log": s.log,
+                    "last_log": self.last_log(s),
                 }
                 for s in self.services.values()
             },

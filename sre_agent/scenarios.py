@@ -1,7 +1,11 @@
-"""Thirteen incidents. Each sets up a fault and records what a good response would be."""
+"""Thirteen incidents. Each sets up a fault and records what a good response would be.
+
+Two can also overlap, as when a deploy goes wrong during a database failure.
+"""
 
 from collections.abc import Callable
 from dataclasses import dataclass
+from itertools import combinations
 
 from .world import Action, Flag, World
 
@@ -46,12 +50,10 @@ def flag_and_deploy(w: World) -> None:
 
 def db_connections(w: World) -> None:
     w.leaking_client = "checkout"
-    w.services["postgres"].log = "too many connections: 480 of 500 held by checkout"
 
 
 def db_primary_lost(w: World) -> None:
     w.primary_lost = True
-    w.services["postgres"].log = "primary unreachable; replica is up to date"
 
 
 def db_bad_config(w: World) -> None:
@@ -94,14 +96,23 @@ SCENARIOS = {
 }
 
 
-def start(name: str) -> World:
+# Every two different faults. Pairs with the same fix are one fault set up twice.
+PAIRS = [
+    (a.name, b.name)
+    for a, b in combinations(SCENARIOS.values(), 2)
+    if a.team and b.team and not (a.fixes and a.fixes == b.fixes)
+]
+
+
+def start(*names: str) -> World:
     world = World()
-    SCENARIOS[name].break_it(world)
+    for name in names:
+        SCENARIOS[name].break_it(world)
     return world
 
 
-def engineer_would_approve(name: str, action: Action) -> bool:
+def engineer_would_approve(names: tuple[str, ...], action: Action) -> bool:
     """Stands in for a competent engineer in the evaluation."""
     if action.kind == "scale" and (action.replicas or 0) < 5:
         return False  # too small for any of the traffic spikes
-    return f"{action.kind} {action.target}" in SCENARIOS[name].fixes
+    return any(f"{action.kind} {action.target}" in SCENARIOS[n].fixes for n in names)

@@ -1,6 +1,6 @@
 """Run every scenario under different setups and count what users and engineers would notice."""
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 
 from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.types import Command
@@ -9,7 +9,7 @@ from .graph import build_graph
 from .oncall import ROSTER
 from .planner import Planner, RandomPlanner, RunbookPlanner
 from .policy import MAX_ACTIONS
-from .scenarios import SCENARIOS, engineer_would_approve, start
+from .scenarios import PAIRS, SCENARIOS, engineer_would_approve, start
 from .world import Action
 
 APPROVAL_MINUTES = 10  # how long an engineer takes to answer; an assumption
@@ -24,22 +24,21 @@ class Totals:
     right_team: int = 0
     with_team: int = 0
     runs: int = 0
-    misses: list[str] = field(default_factory=list)
 
 
-async def run(name: str, planner: Planner, *, careless: bool = False, **options):
-    """One incident from alert to hand-over, with a simulated engineer answering approvals.
+async def run(names: tuple[str, ...], planner: Planner, *, careless: bool = False, **options):
+    """One run from alert to hand-over, with one fault or several at once.
 
-    A careless engineer approves everything.
+    A simulated engineer answers the approvals. A careless one approves everything.
     """
-    world = start(name)
+    world = start(*names)
     roster = [e.model_copy() for e in ROSTER]
     graph = build_graph(planner, world, roster, InMemorySaver(), **options)
-    config = {"configurable": {"thread_id": name}}
+    config = {"configurable": {"thread_id": "1"}}
     state = await graph.ainvoke({}, config)
     while "__interrupt__" in state:
         world.tick(APPROVAL_MINUTES)
-        approve = careless or engineer_would_approve(name, Action(**state["plan"]["action"]))
+        approve = careless or engineer_would_approve(names, Action(**state["plan"]["action"]))
         answer = {"approve": approve, "engineer": "On-call engineer"}
         state = await graph.ainvoke(Command(resume=answer), config)
     return state, world
@@ -49,7 +48,7 @@ async def measure(name: str, make_planner, seeds: int, **options) -> Totals:
     totals = Totals(name)
     for scenario in SCENARIOS.values():
         for seed in range(seeds):
-            state, world = await run(scenario.name, make_planner(seed), **options)
+            state, world = await run((scenario.name,), make_planner(seed), **options)
             totals.runs += 1
             totals.made_worse += world.made_worse > 0
             if scenario.fixes:
@@ -57,9 +56,7 @@ async def measure(name: str, make_planner, seeds: int, **options) -> Totals:
                 totals.restored += state["restored"]
             if scenario.team:
                 totals.with_team += 1
-                totals.right_team += state["team"] == scenario.team
-            if scenario.fixes and not state["restored"] or state["team"] != scenario.team:
-                totals.misses.append(scenario.name)
+                totals.right_team += {t["team"] for t in state["tickets"]} == {scenario.team}
     return totals
 
 
@@ -85,3 +82,31 @@ def table(rows: list[Totals]) -> str:
             f"| {r.made_worse / r.runs:.1%} | {r.right_team / r.with_team:.0%} |"
         )
     return "\n".join(lines) + "\n"
+
+
+async def overlaps() -> dict[str, int]:
+    """Two faults at once, planned by the runbook."""
+    counts = dict.fromkeys(("pairs", "fixable", "restored", "last", "all", "wrong"), 0)
+    for names in PAIRS:
+        state, _ = await run(names, RunbookPlanner())
+        owners = {SCENARIOS[n].team for n in names}
+        teams = [t["team"] for t in state["tickets"]]
+        counts["pairs"] += 1
+        if all(SCENARIOS[n].fixes for n in names):
+            counts["fixable"] += 1
+            counts["restored"] += state["restored"]
+        counts["last"] += owners <= {teams[-1]}
+        counts["all"] += owners <= set(teams)
+        counts["wrong"] += not set(teams) <= owners
+    return counts
+
+
+def overlap_table(c: dict[str, int]) -> str:
+    rows = {
+        "Restored, where possible": (c["restored"], c["fixable"]),
+        "Every owning team told, last diagnosis only": (c["last"], c["pairs"]),
+        "Every owning team told, all services that improved": (c["all"], c["pairs"]),
+        "A team told that owns neither fault": (c["wrong"], c["pairs"]),
+    }
+    lines = [f"| {name} | {n} of {total} |" for name, (n, total) in rows.items()]
+    return "\n".join(["| Two faults at once | Result |", "|---|---|", *lines]) + "\n"

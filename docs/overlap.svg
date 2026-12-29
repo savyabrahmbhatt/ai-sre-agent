@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 840 188" role="img" aria-labelledby="t d">
+<title id="t">One ticket per incident loses root causes</title>
+<desc id="d">Bars. Ticket for the last diagnosis: 12 of 64. Ticket for each service that improved: 58 of 64.</desc>
+<style>text{font-family:ui-sans-serif,-apple-system,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;font-size:15px;fill:#191919}.s{fill:#666666;font-size:14px}.e{text-anchor:end}.m{text-anchor:middle}</style>
+<rect x=".5" y=".5" width="839" height="187" rx="10" fill="#fff" stroke="#d5d9de"/>
+<text x="28" y="40" style="font-size:20px;font-weight:650">One ticket per incident loses root causes</text>
+<text class="s" x="28" y="64">Pairs of simultaneous faults in which every team that owned a fault was told</text>
+<text class="e" x="306.0" y="109.0">Ticket for the last diagnosis</text>
+<path d="M320.0 92h75.2q4 0 4 4v16q0 4-4 4h-75.2z" fill="#f47230"/>
+<text class="" x="409.2" y="109.0">12 of 64</text>
+<text class="e" x="306.0" y="153.0">Ticket for each service that improved</text>
+<path d="M320.0 136h378.8q4 0 4 4v16q0 4-4 4h-378.8z" fill="#257de0"/>
+<text class="" x="712.8" y="153.0">58 of 64</text>
+</svg>

@@ -13,16 +13,17 @@ from sre_agent.graph import build_graph
 from sre_agent.oncall import Engineer, assign
 from sre_agent.planner import ClaudePlanner, NoUsablePlan, Plan, RunbookPlanner
 from sre_agent.policy import rule
-from sre_agent.scenarios import SCENARIOS, start
+from sre_agent.scenarios import PAIRS, SCENARIOS, start
 from sre_agent.world import Action
 
 
 @pytest.mark.parametrize("name", SCENARIOS)
 def test_each_incident_ends_as_it_should(name):
     scenario = SCENARIOS[name]
-    state, world = asyncio.run(run(name, RunbookPlanner()))
+    state, world = asyncio.run(run((name,), RunbookPlanner()))
     expected = "restored" if scenario.fixes else "needs_human" if scenario.team else "false_alarm"
-    assert (state["status"], state["team"]) == (expected, scenario.team)
+    assert state["status"] == expected
+    assert [t["team"] for t in state["tickets"]] == ([scenario.team] if scenario.team else [])
     assert world.made_worse == 0
 
 
@@ -43,6 +44,30 @@ def test_each_incident_ends_as_it_should(name):
 )
 def test_policy(name, action, verdict):
     assert rule(action, start(name).evidence(), [], []).verdict == verdict
+
+
+FIXABLE_PAIRS = [p for p in PAIRS if all(SCENARIOS[n].fixes for n in p)]
+
+
+@pytest.mark.parametrize("names", FIXABLE_PAIRS, ids="+".join)
+def test_two_faults_are_both_fixed_and_both_ticketed(names):
+    state, world = asyncio.run(run(names, RunbookPlanner()))
+    assert state["status"] == "restored"
+    assert {t["team"] for t in state["tickets"]} == {SCENARIOS[n].team for n in names}
+    assert world.made_worse == 0
+
+
+def test_a_fixed_fault_is_still_ticketed_when_another_needs_a_person():
+    state, _ = asyncio.run(run(("bad-deploy", "expired-certificate"), RunbookPlanner()))
+    assert state["status"] == "needs_human"
+    found = [(t["service"], t["team"], t["urgent"]) for t in state["tickets"]]
+    assert found == [("checkout", "payments", False), ("gateway", "platform", True)]
+
+
+def test_an_action_that_did_not_help_leaves_no_ticket():
+    state, _ = asyncio.run(run(("spike-after-deploy",), RunbookPlanner()))
+    assert state["tried"] == ["rollback catalog", "scale catalog to 6 replicas"]
+    assert [t["causes"] for t in state["tickets"]] == [["Traffic is above capacity"]]
 
 
 def test_policy_stops_repeats_and_long_runs():
@@ -93,8 +118,8 @@ class BrokenPlanner:
 
 
 def test_an_unavailable_model_pages_a_person():
-    state, world = asyncio.run(run("bad-deploy", BrokenPlanner()))
-    assert state["status"] == "needs_human" and state["assignee"]
+    state, world = asyncio.run(run(("bad-deploy",), BrokenPlanner()))
+    assert state["status"] == "needs_human" and state["tickets"][0]["engineer"]
     assert not world.applied
 
 
@@ -129,7 +154,7 @@ def test_api_pauses_for_approval_and_resumes_once():
     url = f"/incidents/{incident['id']}/decision"
     yes = {"approve": True, "engineer": "Farid"}
     done = client.post(url, json=yes).json()
-    assert (done["status"], done["assignee"]) == ("restored", "Farid")
+    assert (done["status"], done["tickets"][0]["engineer"]) == ("restored", "Farid")
     assert client.post(url, json=yes).status_code == 409
     assert client.post("/incidents/99/decision", json=yes).status_code == 404
     assert client.post("/incidents", json={"scenario": "nope"}).status_code == 422

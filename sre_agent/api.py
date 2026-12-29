@@ -30,7 +30,7 @@ class Incident(BaseModel):
     id: int
     status: str
     approval: dict | None = None  # what an engineer is being asked to approve
-    assignee: str | None = None
+    tickets: list[dict] = []  # one for each service at fault
     timeline: list[str]
     report: str | None = None
 
@@ -59,7 +59,7 @@ def create_app(planner: Planner | None = None) -> FastAPI:
             id=incident,
             status="waiting_for_approval" if waiting else state["status"],
             approval=waiting[0].value if waiting else None,
-            assignee=state.get("assignee"),
+            tickets=state.get("tickets", []),
             timeline=state["timeline"],
             report=None if waiting else report(state),
         )

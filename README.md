@@ -37,6 +37,14 @@ The evaluation runs 13 fault scenarios against a simulated five-service system: 
 
 The runbook and the scenarios were written together, so its 100% shows the loop works, not how it would do on unseen incidents. Claude has not been scored yet. All numbers are in [RESULTS.md](RESULTS.md), and CI reproduces them on every push.
 
+### Two faults at once
+
+![When two faults overlapped, tickets based on the last diagnosis told every owning team in 12 of 64 cases. Tickets for every service that improved did so in 58 of 64.](docs/overlap.svg)
+
+**A green dashboard hid the second root cause.** I ran all 64 pairs of different faults. The control loop restored service in all 34 pairs that actions could fix, but the first version raised one ticket, for its last diagnosis. The other cause was mitigated and then forgotten. The agent now compares each service's error rate before and after every action, and raises a ticket for each service that improved.
+
+The remaining six pairs all involve the third-party outage. The runbook hands over as soon as it meets a fault it can't fix, so it never reaches the second one.
+
 ## Design decisions
 
 - **Mitigate, then diagnose.** The agent stops user impact first. The root cause becomes a ticket with the full timeline.
@@ -45,7 +53,7 @@ The runbook and the scenarios were written together, so its 100% shows the loop 
 - **Idempotent actions.** Each attempt has a stable key, so replaying it after a crash changes nothing.
 - **Untrusted telemetry.** Log lines can carry injected instructions. The planner can only return one of five typed actions, and the policy applies to whatever it proposes.
 - **Fail towards a person.** If Claude is unreachable, refuses or returns an invalid plan, the incident is paged to an engineer.
-- **Ownership routing.** Incidents go to the least-loaded available engineer on the owning team, with a backup team behind them.
+- **Ownership routing.** Each service at fault gets a ticket, which goes to the least-loaded available engineer on the owning team, with a backup team behind them.
 
 ## Run it
 
@@ -63,6 +71,6 @@ pytest
 - Production is a simulator, and its on-call roster is example data. Kubernetes, Prometheus and PagerDuty adapters are not built.
 - Checkpoints are in memory. A real deployment needs a persistent checkpointer such as Postgres.
 - The API has no authentication, so it must not be exposed as it is.
-- It handles one incident at a time per system. Two overlapping faults are not tested.
+- An action is credited when error rates fall after it. A fault hidden behind a larger one in the same service can be missed, and a recovery by coincidence would be credited wrongly.
 
 Built with AI coding tools.
