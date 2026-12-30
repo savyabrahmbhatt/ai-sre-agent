@@ -2,6 +2,7 @@
 
 observe -> plan -> gate -> act -> verify -> hand_over        (service restored)
              ^      |               |
+             +------+               |   the evidence rules the action out: plan again
              |      +-> ask --------+   an engineer approves or rejects
              +----------------------+   not restored yet: plan again with what was tried
 
@@ -19,7 +20,7 @@ from .planner import NoUsablePlan, Planner
 from .policy import MAX_ACTIONS, rule
 from .world import HEALTHY, Action, World
 
-MAX_REJECTIONS = 2  # then the engineer takes over
+MAX_REJECTIONS = 2  # by the evidence or an engineer, then a person takes over
 SETTLE = 2  # minutes to wait before judging an action
 HELPED = 0.005  # smallest drop in a service's error rate that counts as progress
 
@@ -45,6 +46,7 @@ def build_graph(
     checkpointer,
     *,
     guardrails: bool = True,
+    check_evidence: bool = True,
     max_actions: int = MAX_ACTIONS,
 ):
     """guardrails=False runs every plan unchecked. It exists to show what the policy prevents."""
@@ -86,15 +88,34 @@ def build_graph(
         action = Action(**state["plan"]["action"])
         if not guardrails:
             return {"ruling": {"verdict": "auto", "reason": "guardrails are off"}}
-        ruling = rule(action, state["evidence"], state["tried"], state["rejected"])
-        text = {"auto": "Allowed", "ask": "Needs approval", "deny": "Refused"}[ruling.verdict]
+        ruling = rule(
+            action,
+            state["evidence"],
+            state["tried"],
+            state["rejected"],
+            check_evidence=check_evidence,
+        )
+        text = {
+            "auto": "Allowed",
+            "ask": "Needs approval",
+            "unsupported": "Not supported by the evidence",
+            "deny": "Refused",
+        }[ruling.verdict]
+        skip = [str(action)] if ruling.verdict == "unsupported" else []
         return {
             "ruling": ruling.model_dump(),
+            "rejected": state["rejected"] + skip,
             "timeline": note(state, f"{text}: {ruling.reason}"),
         }
 
-    def after_gate(state: State) -> Literal["act", "ask", "hand_over"]:
-        return {"auto": "act", "ask": "ask", "deny": "hand_over"}[state["ruling"]["verdict"]]
+    def after_gate(state: State) -> Literal["act", "ask", "plan", "hand_over"]:
+        verdict = state["ruling"]["verdict"]
+        if verdict == "unsupported":
+            return plan_again(state)
+        return {"auto": "act", "ask": "ask", "deny": "hand_over"}[verdict]
+
+    def plan_again(state: State) -> Literal["plan", "hand_over"]:
+        return "plan" if len(state["rejected"]) < MAX_REJECTIONS else "hand_over"
 
     def ask(state: State) -> State:
         # interrupt() saves the run and stops. It returns once an engineer has answered.
@@ -114,9 +135,7 @@ def build_graph(
         }
 
     def after_ask(state: State) -> Literal["act", "plan", "hand_over"]:
-        if state["approved"]:
-            return "act"
-        return "plan" if len(state["rejected"]) < MAX_REJECTIONS else "hand_over"
+        return "act" if state["approved"] else plan_again(state)
 
     def act(state: State) -> State:
         action = Action(**state["plan"]["action"])

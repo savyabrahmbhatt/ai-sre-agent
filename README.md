@@ -16,6 +16,7 @@ An LLM that can change production will sometimes be confidently wrong. Here the 
 flowchart LR
   A[Alert] --> O[Observe] --> P[Plan<br/>Claude or runbook] --> G{Policy gate}
   G -->|low risk| X[Act]
+  G -->|not supported by the evidence| P
   G -->|risky| H[Engineer approves] --> X
   G -->|refused| D[Hand over]
   H -->|rejected| P
@@ -29,9 +30,13 @@ flowchart LR
 
 The evaluation runs 13 fault scenarios against a simulated five-service system: bad deploys and flags, a memory leak, traffic spikes, database failures, a third-party outage, an expired certificate and a false alarm. An action can fix nine of them. Three need a person, and one is not an incident.
 
-![Harmful actions reached production in 28% of runs without guardrails, and in the same 28% when the approver accepted everything. A careful approver brought it to zero.](docs/guardrails.svg)
+![Share of runs in which an action made the outage worse: 27.7% with no guardrails, 27.7% when a careless approver is asked about every risky action, 4.2% when the evidence is checked first, and 0% with a careful approver.](docs/guardrails.svg)
 
-**The approval gate is only as good as the approver.** I replaced the planner with random actions to stress the policy. Every harmful action was routed to an engineer, and none ran automatically. With an approver who accepts everything, the harm rate was the same as with no guardrails at all, so approval fatigue is a real failure mode of this design.
+**An approval gate is only as good as the approver, so the agent asks less.** I replaced the planner with random actions to stress the policy. No harmful action ran automatically, but with an approver who accepts everything, the harm rate matched having no guardrails at all.
+
+The agent now checks each risky action against the evidence first. It rules out a database failover when errors don't start in the database, for example, and plans again. With the same careless approver, harm fell from 27.7% to 4.2% of runs, and approval requests from 1.56 to 0.09 per run. No correct fix was blocked in any single fault or pair of faults. What still gets through is a plausible but wrong action on a database that really is failing.
+
+I wrote these checks after seeing which actions did harm, and tested them on the same scenarios, so expect a smaller gain on unseen incidents.
 
 **Verification recovers from a wrong first guess.** Limited to one attempt, the runbook restored 78% of fixable incidents. It blamed an unrelated recent deploy in the other two. Checking the result and planning again restored all of them.
 
@@ -48,7 +53,7 @@ The remaining six pairs all involve the third-party outage. The runbook hands ov
 ## Design decisions
 
 - **Mitigate, then diagnose.** The agent stops user impact first. The root cause becomes a ticket with the full timeline.
-- **Risk policy as code.** Undoing a recent deploy or flag, restarting a stateless service and scaling up to double are automatic. Database changes, old deploys and scaling down need approval. Unknown targets, repeats and a fourth attempt are refused. See [`policy.py`](sre_agent/policy.py).
+- **Risk policy as code.** Undoing a recent deploy or flag, restarting a stateless service and scaling up to double are automatic. Database changes, old deploys and scaling down need approval. Unknown targets, repeats and a fourth attempt are refused. A risky action that the evidence contradicts is planned again instead of being put to an engineer. See [`policy.py`](sre_agent/policy.py).
 - **Durable approvals.** LangGraph's `interrupt()` checkpoints the run while it waits, so no process blocks on a person.
 - **Idempotent actions.** Each attempt has a stable key, so replaying it after a crash changes nothing.
 - **Untrusted telemetry.** Log lines can carry injected instructions. The planner can only return one of five typed actions, and the policy applies to whatever it proposes.

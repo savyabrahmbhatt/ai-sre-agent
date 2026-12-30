@@ -4,18 +4,58 @@ from typing import Literal
 
 from pydantic import BaseModel
 
+from .planner import suspects
 from .world import Action
 
 RECENT = 60  # minutes
+BUSY = 0.8  # CPU above which more replicas could help
 MAX_ACTIONS = 3  # per incident, then a person takes over
 
 
 class Ruling(BaseModel):
-    verdict: Literal["auto", "ask", "deny"]
+    verdict: Literal["auto", "ask", "unsupported", "deny"]
     reason: str
 
 
-def rule(action: Action, evidence: dict, tried: list[str], rejected: list[str]) -> Ruling:
+def unsupported(action: Action, evidence: dict) -> str | None:
+    """Why the evidence already rules a risky action out, if it does.
+
+    Asking anyway would spend an engineer's attention on a question with a known answer.
+    """
+    if action.kind == "disable_flag":
+        target = evidence["flags"][action.target]["service"]
+    else:
+        target = action.target
+    if target not in suspects(evidence):
+        return f"errors do not start in {target}"
+    service = evidence["services"][target]
+    if action.kind == "rollback" and service["minutes_since_deploy"] is None:
+        return "there is no deploy to undo"
+    if action.kind == "scale" and action.replicas <= service["replicas"]:
+        return "it would not add capacity"
+    if action.kind == "scale" and service["cpu"] < BUSY:
+        return "the service is not short of capacity"
+    return None
+
+
+def rule(
+    action: Action,
+    evidence: dict,
+    tried: list[str],
+    rejected: list[str],
+    *,
+    check_evidence: bool = True,
+) -> Ruling:
+    """Rule on one action. check_evidence=False asks about every risky action, for comparison."""
+    ruling = _risk(action, evidence, tried, rejected)
+    if ruling.verdict == "ask" and check_evidence:
+        why = unsupported(action, evidence)
+        if why:
+            return Ruling(verdict="unsupported", reason=why)
+    return ruling
+
+
+def _risk(action: Action, evidence: dict, tried: list[str], rejected: list[str]) -> Ruling:
     def ruling(verdict, reason):
         return Ruling(verdict=verdict, reason=reason)
 

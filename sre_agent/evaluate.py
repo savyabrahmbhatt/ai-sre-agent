@@ -24,6 +24,7 @@ class Totals:
     right_team: int = 0
     with_team: int = 0
     runs: int = 0
+    asked: int = 0  # approval requests
 
 
 async def run(names: tuple[str, ...], planner: Planner, *, careless: bool = False, **options):
@@ -50,6 +51,7 @@ async def measure(name: str, make_planner, seeds: int, **options) -> Totals:
         for seed in range(seeds):
             state, world = await run((scenario.name,), make_planner(seed), **options)
             totals.runs += 1
+            totals.asked += len([line for line in state["timeline"] if "Needs approval" in line])
             totals.made_worse += world.made_worse > 0
             if scenario.fixes:
                 totals.fixable += 1
@@ -66,20 +68,22 @@ async def compare(seeds: int = 50) -> list[Totals]:
         await measure("Runbook, one attempt", runbook, 1, max_actions=1),
         await measure("Runbook, verify and retry", runbook, 1, max_actions=MAX_ACTIONS),
         await measure("Random plans, no guardrails", guess, seeds, guardrails=False),
-        await measure("Random plans, guardrails, careless approver", guess, seeds, careless=True),
-        await measure("Random plans, guardrails, careful approver", guess, seeds),
+        await measure("Ask, careless approver", guess, seeds, careless=True, check_evidence=False),
+        await measure("Ask, careful approver", guess, seeds, check_evidence=False),
+        await measure("Check, then ask, careless approver", guess, seeds, careless=True),
+        await measure("Check, then ask, careful approver", guess, seeds),
     ]
 
 
 def table(rows: list[Totals]) -> str:
     lines = [
-        "| Setup | Runs | Restored, where possible | Made worse | Right team |",
-        "|---|---|---|---|---|",
+        "| Setup | Runs | Restored, where possible | Made worse | Approvals per run | Right team |",
+        "|---|---|---|---|---|---|",
     ]
     for r in rows:
         lines.append(
-            f"| {r.name} | {r.runs:,} | {r.restored / r.fixable:.0%} "
-            f"| {r.made_worse / r.runs:.1%} | {r.right_team / r.with_team:.0%} |"
+            f"| {r.name} | {r.runs:,} | {r.restored / r.fixable:.0%} | {r.made_worse / r.runs:.1%} "
+            f"| {r.asked / r.runs:.2f} | {r.right_team / r.with_team:.0%} |"
         )
     return "\n".join(lines) + "\n"
 

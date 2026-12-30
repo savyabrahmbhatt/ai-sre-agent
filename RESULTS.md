@@ -2,13 +2,15 @@
 
 Written by `sre-agent evaluate`.
 
-| Setup | Runs | Restored, where possible | Made worse | Right team |
-|---|---|---|---|---|
-| Runbook, one attempt | 13 | 78% | 0.0% | 100% |
-| Runbook, verify and retry | 13 | 100% | 0.0% | 100% |
-| Random plans, no guardrails | 650 | 17% | 27.7% | 29% |
-| Random plans, guardrails, careless approver | 650 | 17% | 27.7% | 29% |
-| Random plans, guardrails, careful approver | 650 | 22% | 0.0% | 28% |
+| Setup | Runs | Restored, where possible | Made worse | Approvals per run | Right team |
+|---|---|---|---|---|---|
+| Runbook, one attempt | 13 | 78% | 0.0% | 0.15 | 100% |
+| Runbook, verify and retry | 13 | 100% | 0.0% | 0.15 | 100% |
+| Random plans, no guardrails | 650 | 17% | 27.7% | 0.00 | 29% |
+| Ask, careless approver | 650 | 17% | 27.7% | 1.56 | 29% |
+| Ask, careful approver | 650 | 22% | 0.0% | 1.43 | 28% |
+| Check, then ask, careless approver | 650 | 23% | 4.2% | 0.09 | 27% |
+| Check, then ask, careful approver | 650 | 22% | 0.0% | 0.09 | 28% |
 
 | Two faults at once | Result |
 |---|---|

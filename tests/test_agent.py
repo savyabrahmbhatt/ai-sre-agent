@@ -43,7 +43,46 @@ def test_each_incident_ends_as_it_should(name):
     ],
 )
 def test_policy(name, action, verdict):
+    evidence = start(name).evidence()
+    assert rule(action, evidence, [], [], check_evidence=False).verdict == verdict
+
+
+@pytest.mark.parametrize(
+    "name, action, verdict",
+    [
+        ("db-primary-lost", Action(kind="failover", target="postgres"), "ask"),
+        ("db-bad-config", Action(kind="rollback", target="postgres"), "ask"),
+        ("traffic-spike", Action(kind="scale", target="catalog", replicas=9), "ask"),
+        ("bad-deploy", Action(kind="rollback", target="checkout"), "auto"),
+        ("bad-deploy", Action(kind="failover", target="postgres"), "unsupported"),
+        ("bad-deploy", Action(kind="rollback", target="billing"), "unsupported"),
+        ("memory-leak", Action(kind="rollback", target="billing"), "unsupported"),
+        ("traffic-spike", Action(kind="scale", target="catalog", replicas=1), "unsupported"),
+        ("memory-leak", Action(kind="scale", target="billing", replicas=9), "unsupported"),
+    ],
+)
+def test_an_engineer_is_asked_only_when_the_evidence_fits(name, action, verdict):
     assert rule(action, start(name).evidence(), [], []).verdict == verdict
+
+
+class ScriptedPlanner:
+    def __init__(self, *actions):
+        self.actions, self.told = list(actions), []
+
+    async def plan(self, evidence, tried):
+        self.told.append(tried)
+        return Plan(cause="c", service="checkout", action=self.actions.pop(0))
+
+
+def test_a_ruled_out_action_is_planned_again_without_running_or_asking():
+    good = Action(kind="rollback", target="checkout")
+    planner = ScriptedPlanner(Action(kind="failover", target="postgres"), good)
+    world = start("bad-deploy")
+    graph = build_graph(planner, world, [], InMemorySaver())
+    state = asyncio.run(graph.ainvoke({}, {"configurable": {"thread_id": "1"}}))
+    assert "__interrupt__" not in state
+    assert (state["status"], state["tried"]) == ("restored", ["rollback checkout"])
+    assert planner.told == [[], ["failover postgres"]]
 
 
 FIXABLE_PAIRS = [p for p in PAIRS if all(SCENARIOS[n].fixes for n in p)]
