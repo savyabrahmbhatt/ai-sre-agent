@@ -18,10 +18,10 @@ from langgraph.types import interrupt
 from .oncall import Engineer, assign
 from .planner import NoUsablePlan, Planner
 from .policy import MAX_ACTIONS, rule
+from .runsheet import SETTLE, RunSheet, render, write
 from .world import HEALTHY, Action, World
 
 MAX_REJECTIONS = 2  # by the evidence or an engineer, then a person takes over
-SETTLE = 2  # minutes to wait before judging an action
 HELPED = 0.005  # smallest drop in a service's error rate that counts as progress
 
 
@@ -30,6 +30,7 @@ class State(TypedDict, total=False):
     plan: dict
     ruling: dict
     approved: bool
+    sheets: list[dict]  # the detailed plan for each action that ran, with its result
     tried: list[str]
     rejected: list[str]
     timeline: list[str]
@@ -64,6 +65,7 @@ def build_graph(
             "tried": [],
             "rejected": [],
             "causes": [],
+            "sheets": [],
             "restored": healthy(),
             "timeline": note(state, f"Alert received. {rate:.0%} of user requests are failing"),
         }
@@ -117,6 +119,11 @@ def build_graph(
     def plan_again(state: State) -> Literal["plan", "hand_over"]:
         return "plan" if len(state["rejected"]) < MAX_REJECTIONS else "hand_over"
 
+    def sheet(state: State) -> RunSheet:
+        left = max_actions - len(state["tried"]) - 1
+        plan = state["plan"]
+        return write(Action(**plan["action"]), plan["cause"], state["evidence"], left)
+
     def ask(state: State) -> State:
         # interrupt() saves the run and stops. It returns once an engineer has answered.
         action = str(Action(**state["plan"]["action"]))
@@ -125,6 +132,7 @@ def build_graph(
                 "action": action,
                 "cause": state["plan"]["cause"],
                 "risk": state["ruling"]["reason"],
+                "plan": sheet(state).model_dump(exclude={"result"}),
             }
         )
         said = "approved" if answer["approve"] else "rejected"
@@ -143,6 +151,7 @@ def build_graph(
         world.apply(action, key=f"attempt-{len(state['tried'])}")
         return {
             "tried": [*state["tried"], str(action)],
+            "sheets": [*state["sheets"], sheet(state).model_dump()],
             "timeline": note(state, f"Done: {action}"),
         }
 
@@ -156,8 +165,11 @@ def build_graph(
             before["services"][service]["error_rate"] - after["services"][service]["error_rate"]
             > HELPED
         )
+        failing = before["services"]["gateway"]["error_rate"]
+        result = f"{failing:.0%} of user requests failing before, {rate:.0%} after"
         return {
             "evidence": after,
+            "sheets": [*state["sheets"][:-1], {**state["sheets"][-1], "result": result}],
             "causes": state["causes"] + ([{"cause": cause, "service": service}] if helped else []),
             "restored": healthy(),
             "timeline": note(state, text),
@@ -228,4 +240,6 @@ def report(state: State) -> str:
         lines.append(f"- **{t['service']}:** {causes}.{now} For {t['engineer']} ({t['team']})")
     if state["tickets"]:
         lines.append(f"- **Actions taken:** {', '.join(state['tried']) or 'none'}")
-    return "\n".join([*lines, "", "```text", *state["timeline"], "```", ""])
+    for done in state["sheets"]:
+        lines += ["", render(RunSheet(**done))]
+    return "\n".join([*lines, "", "### Timeline", "", "```text", *state["timeline"], "```", ""])

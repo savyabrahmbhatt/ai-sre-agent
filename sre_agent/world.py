@@ -11,6 +11,7 @@ from pydantic import BaseModel
 
 Kind = Literal["restart", "rollback", "scale", "disable_flag", "failover"]
 MINUTES = {"restart": 2, "rollback": 3, "scale": 2, "disable_flag": 1, "failover": 5}
+DATABASE_DOWN = 5  # minutes a database restart or an unneeded failover costs
 HEALTHY = 0.01  # error rate
 
 
@@ -116,7 +117,7 @@ class World:
                 if self.leaking_client == s.name:
                     self.leaking_client = None
                 if s.stateful:
-                    s.down_until = self.now + 5
+                    s.down_until = self.now + DATABASE_DOWN
             case "rollback":
                 if s.deployed is None:
                     s.bad_version = True  # the older version no longer fits the database schema
@@ -125,7 +126,7 @@ class World:
                     s.log = "ok"
             case "failover":
                 if not self.primary_lost:
-                    s.down_until = self.now + 5
+                    s.down_until = self.now + DATABASE_DOWN
                 self.primary_lost = False
         self.made_worse += self.errors("gateway") > before + 0.05
         self.tick(MINUTES[action.kind])

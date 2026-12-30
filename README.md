@@ -54,6 +54,7 @@ The remaining six pairs all involve the third-party outage. The runbook hands ov
 
 - **Mitigate, then diagnose.** The agent stops user impact first. The root cause becomes a ticket with the full timeline.
 - **Risk policy as code.** Undoing a recent deploy or flag, restarting a stateless service and scaling up to double are automatic. Database changes, old deploys and scaling down need approval. Unknown targets, repeats and a fourth attempt are refused. A risky action that the evidence contradicts is planned again instead of being put to an engineer. See [`policy.py`](sre_agent/policy.py).
+- **A run sheet for every action.** Before anything changes, code works out who is affected, how long it takes, what success means, the fallback and how to undo it. The approver sees it first, and the incident report adds the measured result. See [`runsheet.py`](sre_agent/runsheet.py).
 - **Durable approvals.** LangGraph's `interrupt()` checkpoints the run while it waits, so no process blocks on a person.
 - **Idempotent actions.** Each attempt has a stable key, so replaying it after a crash changes nothing.
 - **Untrusted telemetry.** Log lines can carry injected instructions. The planner can only return one of five typed actions, and the policy applies to whatever it proposes.
@@ -72,6 +73,8 @@ pytest
 ```
 
 ## Limitations
+
+The [roadmap](ROADMAP.md) says how each gap will be closed and measured.
 
 - Production is a simulator, and its on-call roster is example data. Kubernetes, Prometheus and PagerDuty adapters are not built.
 - Checkpoints are in memory. A real deployment needs a persistent checkpointer such as Postgres.

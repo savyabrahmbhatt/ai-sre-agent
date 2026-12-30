@@ -11,6 +11,7 @@ from .evaluate import compare, overlap_table, overlaps, table
 from .graph import build_graph, report
 from .oncall import ROSTER
 from .planner import ClaudePlanner, RunbookPlanner
+from .runsheet import RunSheet, render
 from .scenarios import SCENARIOS, start
 
 
@@ -22,7 +23,7 @@ async def handle(name: str, planner) -> str:
     state = await graph.ainvoke({}, config)
     while "__interrupt__" in state:
         ask = state["__interrupt__"][0].value
-        print(f"{ask['cause']}.\nProposed: {ask['action']} ({ask['risk']})")
+        print(render(RunSheet(**ask["plan"])), f"\n\nNeeds approval: {ask['risk']}")
         approve = input("Approve? [y/N] ").strip().lower() == "y"
         answer = {"approve": approve, "engineer": "You"}
         state = await graph.ainvoke(Command(resume=answer), config)

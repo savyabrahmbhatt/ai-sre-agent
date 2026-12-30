@@ -9,7 +9,7 @@ from langgraph.types import Command
 
 from sre_agent.api import create_app
 from sre_agent.evaluate import run
-from sre_agent.graph import build_graph
+from sre_agent.graph import build_graph, report
 from sre_agent.oncall import Engineer, assign
 from sre_agent.planner import ClaudePlanner, NoUsablePlan, Plan, RunbookPlanner
 from sre_agent.policy import rule
@@ -137,6 +137,26 @@ def test_nothing_happens_to_the_database_until_an_engineer_approves():
     state = asyncio.run(graph.ainvoke(no, config))
     assert state["status"] == "needs_human"
     assert state["tried"] == [] and world.primary_lost
+
+
+def test_the_approver_sees_impact_and_how_to_undo_it():
+    graph = build_graph(RunbookPlanner(), start("db-primary-lost"), [], InMemorySaver())
+    state = asyncio.run(graph.ainvoke({}, {"configurable": {"thread_id": "1"}}))
+    plan = state["__interrupt__"][0].value["plan"]
+    assert plan["affects"][0] == "postgres"
+    assert set(plan["affects"]) == {"postgres", "checkout", "billing", "catalog", "gateway"}
+    assert "5 minutes" in plan["interruption"]
+    assert "fail back" in plan["undo"]
+
+
+def test_each_action_is_reported_with_its_plan_and_result():
+    state, _ = asyncio.run(run(("spike-after-deploy",), RunbookPlanner()))
+    first, second = state["sheets"]
+    assert first["if_it_fails"] == "plan again, with 2 more to try"
+    assert first["result"] == "30% of user requests failing before, 30% after"
+    assert second["undo"] == "scale catalog back to 3 replicas"
+    assert second["result"].endswith("0% after")
+    assert "**Undo:** scale catalog back to 3 replicas" in report(state)
 
 
 def test_assignment_uses_the_least_busy_then_the_backup_team():
