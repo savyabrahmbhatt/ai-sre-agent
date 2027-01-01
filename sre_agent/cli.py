@@ -11,6 +11,7 @@ from .evaluate import compare, overlap_table, overlaps, table
 from .graph import build_graph, report
 from .oncall import ROSTER
 from .planner import ClaudePlanner, RunbookPlanner
+from .recovery import crash_table, crashes
 from .runsheet import RunSheet, render
 from .scenarios import SCENARIOS, start
 
@@ -50,5 +51,6 @@ def main() -> None:
     else:
         text = table(asyncio.run(compare(args.seeds)))
         text += "\n" + overlap_table(asyncio.run(overlaps()))
+        text += "\n" + crash_table(asyncio.run(crashes()))
         Path("RESULTS.md").write_text(f"# Results\n\nWritten by `sre-agent evaluate`.\n\n{text}")
         print(text)

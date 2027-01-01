@@ -4,6 +4,7 @@ One tick is one minute. Users only see the gateway, and errors travel up the dep
 so the service that raises the alert is often not the one that is broken.
 """
 
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Literal
 
@@ -74,7 +75,9 @@ class World:
     primary_lost: bool = False
     now: int = 60
     made_worse: int = 0  # actions that raised the user-facing error rate
-    applied: set[str] = field(default_factory=set)
+    carried_out: int = 0
+    applied: dict[str, str] = field(default_factory=dict)  # the action behind each key
+    on_change: Callable[[], None] | None = None  # saves the state, if anything does
 
     def own_errors(self, s: Service) -> float:
         cpu = s.demand / s.replicas
@@ -100,11 +103,22 @@ class World:
             for s in self.services.values():
                 s.memory = min(1.0, s.memory + s.leak)
 
+    def wait(self, minutes: int) -> None:
+        self.tick(minutes)
+        self._changed()
+
+    def _changed(self) -> None:
+        if self.on_change:
+            self.on_change()
+
     def apply(self, action: Action, key: str) -> None:
         """Carry out an action once. Repeating a key, as after a crash, changes nothing."""
         if key in self.applied:
+            if self.applied[key] != str(action):
+                raise ValueError(f"{key} was already used for: {self.applied[key]}")
             return
-        self.applied.add(key)
+        self.applied[key] = str(action)
+        self.carried_out += 1
         before = self.errors("gateway")
         s = self.services.get(action.target)
         match action.kind:
@@ -130,6 +144,7 @@ class World:
                 self.primary_lost = False
         self.made_worse += self.errors("gateway") > before + 0.05
         self.tick(MINUTES[action.kind])
+        self._changed()
 
     def last_log(self, s: Service) -> str:
         """Only the latest line is visible, so one database fault can hide another."""

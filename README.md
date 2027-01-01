@@ -50,13 +50,20 @@ The runbook and the scenarios were written together, so its 100% shows the loop 
 
 The remaining six pairs all involve the third-party outage. The runbook hands over as soon as it meets a fault it can't fix, so it never reaches the second one.
 
+### Stopped in the middle of an action
+
+**No action ran twice.** I stopped the agent before, during and after an action in each of the nine fixable incidents, then reopened everything from disk. All 27 runs restored service, and every action ran once. Without idempotency keys, 9 of the 27 ran an action twice, and repeating a database failover took a healthy database down.
+
+The dangerous moment is after production has changed but before the agent has recorded it. No checkpoint can cover that gap, so production stores the key in the same write as the change. Separate tests kill the whole process with `SIGKILL` at the same three points.
+
 ## Design decisions
 
 - **Mitigate, then diagnose.** The agent stops user impact first. The root cause becomes a ticket with the full timeline.
 - **Risk policy as code.** Undoing a recent deploy or flag, restarting a stateless service and scaling up to double are automatic. Database changes, old deploys and scaling down need approval. Unknown targets, repeats and a fourth attempt are refused. A risky action that the evidence contradicts is planned again instead of being put to an engineer. See [`policy.py`](sre_agent/policy.py).
 - **A run sheet for every action.** Before anything changes, code works out who is affected, how long it takes, what success means, the fallback and how to undo it. The approver sees it first, and the incident report adds the measured result. See [`runsheet.py`](sre_agent/runsheet.py).
-- **Durable approvals.** LangGraph's `interrupt()` checkpoints the run while it waits, so no process blocks on a person.
-- **Idempotent actions.** Each attempt has a stable key, so replaying it after a crash changes nothing.
+- **Durable incidents.** LangGraph's `interrupt()` checkpoints the run to SQLite while it waits, so no process blocks on a person. Unfinished incidents resume when the API starts.
+- **Synchronous checkpoints.** A plan is on disk before its action runs. Otherwise a restart could ask the model again and get a different action for the same attempt.
+- **Idempotent actions.** Each attempt has a stable key. Replaying it changes nothing, and using the key for a different action raises an error. See [`recovery.py`](sre_agent/recovery.py).
 - **Untrusted telemetry.** Log lines can carry injected instructions. The planner can only return one of five typed actions, and the policy applies to whatever it proposes.
 - **Fail towards a person.** If Claude is unreachable, refuses or returns an invalid plan, the incident is paged to an engineer.
 - **Ownership routing.** Each service at fault gets a ticket, which goes to the least-loaded available engineer on the owning team, with a backup team behind them.
@@ -68,7 +75,7 @@ pip install -e ".[dev]"
 sre-agent run db-primary-lost      # asks you to approve a database failover
 sre-agent run bad-deploy --claude  # needs ANTHROPIC_API_KEY
 sre-agent evaluate                 # reproduces the table
-uvicorn sre_agent.api:app          # POST /incidents, POST /incidents/{id}/decision
+uvicorn sre_agent.api:app          # POST /incidents, GET /incidents/{id}, POST /incidents/{id}/decision
 pytest
 ```
 
@@ -77,7 +84,8 @@ pytest
 The [roadmap](ROADMAP.md) says how each gap will be closed and measured.
 
 - Production is a simulator, and its on-call roster is example data. Kubernetes, Prometheus and PagerDuty adapters are not built.
-- Checkpoints are in memory. A real deployment needs a persistent checkpointer such as Postgres.
+- State is in SQLite files, so it supports one agent process. Running several needs a shared store such as Postgres.
+- Exactly-once actions depend on production accepting an idempotency key. The simulator does, but many real APIs do not.
 - The API has no authentication, so it must not be exposed as it is.
 - An action is credited when error rates fall after it. A fault hidden behind a larger one in the same service can be missed, and a recovery by coincidence would be credited wrongly.
 

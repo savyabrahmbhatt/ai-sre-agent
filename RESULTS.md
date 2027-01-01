@@ -18,3 +18,9 @@ Written by `sre-agent evaluate`.
 | Every owning team told, last diagnosis only | 12 of 64 |
 | Every owning team told, all services that improved | 58 of 64 |
 | A team told that owns neither fault | 0 of 64 |
+
+| Agent stopped at an action | Result |
+|---|---|
+| Restored after the restart | 27 of 27 |
+| An action ran twice | 0 of 27 |
+| An action ran twice, without idempotency keys | 9 of 27 |

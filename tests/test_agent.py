@@ -121,8 +121,8 @@ def test_repeating_an_action_after_a_crash_changes_nothing():
     world = start("traffic-spike")
     world.apply(Action(kind="scale", target="catalog", replicas=6), key="attempt-0")
     minute = world.now
-    world.apply(Action(kind="scale", target="catalog", replicas=9), key="attempt-0")
-    assert (world.services["catalog"].replicas, world.now) == (6, minute)
+    world.apply(Action(kind="scale", target="catalog", replicas=6), key="attempt-0")
+    assert (world.carried_out, world.now) == (1, minute)
 
 
 def test_nothing_happens_to_the_database_until_an_engineer_approves():
@@ -206,8 +206,12 @@ def test_a_refusal_is_not_a_plan():
         asyncio.run(planner.plan({}, []))
 
 
-def test_api_pauses_for_approval_and_resumes_once():
-    client = TestClient(create_app(RunbookPlanner()))
+def test_api_pauses_for_approval_and_resumes_once(tmp_path):
+    with TestClient(create_app(RunbookPlanner(), tmp_path)) as client:
+        approve_once(client)
+
+
+def approve_once(client):
     incident = client.post("/incidents", json={"scenario": "db-primary-lost"}).json()
     assert incident["status"] == "waiting_for_approval"
     url = f"/incidents/{incident['id']}/decision"

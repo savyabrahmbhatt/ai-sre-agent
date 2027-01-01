@@ -156,7 +156,7 @@ def build_graph(
         }
 
     def verify(state: State) -> State:
-        world.tick(SETTLE)
+        world.wait(SETTLE)
         rate = world.errors("gateway")
         text = "Service restored" if healthy() else f"Still failing: {rate:.0%} of requests"
         before, after = state["evidence"], world.evidence()
